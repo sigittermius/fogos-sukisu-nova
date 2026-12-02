@@ -70,6 +70,7 @@ ke `susfs_nova_*`, adapter di compat) · ❌ tidak ada di Nova (compat).
 | `ksu_handle_vfs_fstat` | ada | tidak ada | ❌ → no-op |
 | `ksu_handle_sys_reboot` | `supercall.c` (dispatch penuh) | tidak ada | ❌ → dispatcher di compat |
 | `ksu_selinux_hide_enabled/_running` | `__maybe_static bool` | `static bool` di `feature/selinux_hide.c` | ⚠️ → `apply-susfs.sh` melepas `static` |
+| `fake_status` (`extern struct page *`) | global di `selinux_hide.c` | `static struct page *` | ⚠️ → `apply-susfs.sh` melepas `static` (run pertama gagal link di sini) |
 | `susfs_is_current_ksu_domain` | `selinux/selinux.c` | tidak ada (ada `is_ksu_domain()`) | ❌ → compat memanggil `is_ksu_domain()` |
 | `susfs_ksu_sid`, `susfs_priv_app_sid` | `selinux/selinux.c` | tidak ada | ❌ → compat (nilai 0, hanya untuk audit AVC) |
 | `fake_status_initialize_key`, `initialize_fake_status` | `selinux_hide.c` | static di `feature/selinux_hide.c` | ❌ → compat punya salinan sendiri (default false, init no-op) |

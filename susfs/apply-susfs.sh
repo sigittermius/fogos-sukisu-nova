@@ -61,9 +61,14 @@ echo "== 4/5 buka akses ksu_selinux_hide_{enabled,running} =="
 # security/selinux/hooks.c, selinuxfs.c); Nova menyimpannya static.
 SH="$KSU_ROOT/feature/selinux_hide.c"
 [ -f "$SH" ] || die "tidak ada $SH"
-sed -i 's/^static bool ksu_selinux_hide_enabled/__maybe_unused bool ksu_selinux_hide_enabled/; s/^static bool ksu_selinux_hide_running/__maybe_unused bool ksu_selinux_hide_running/' "$SH"
+sed -i 's/^static bool ksu_selinux_hide_enabled/__maybe_unused bool ksu_selinux_hide_enabled/; s/^static bool ksu_selinux_hide_running/__maybe_unused bool ksu_selinux_hide_running/; s/^static struct page \*fake_status/struct page *fake_status/' "$SH"
 grep -q '^__maybe_unused bool ksu_selinux_hide_running' "$SH" \
   || die "gagal membuka ksu_selinux_hide_running (format file berubah?)"
+# Patch kernel memakai extern struct page *fake_status (security/selinux/
+# selinuxfs.c). Di Nova variabel itu static, jadi harus dibuka juga; tanpa
+# ini linker berhenti dengan "undefined symbol: fake_status".
+grep -q '^struct page \*fake_status' "$SH" \
+  || die "gagal membuka fake_status (format file berubah?)"
 
 echo "== 5/5 gate simbol (gagal cepat sebelum compile 45 menit) =="
 missing=0

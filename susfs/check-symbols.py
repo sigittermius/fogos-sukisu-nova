@@ -77,6 +77,8 @@ def is_definition_line(name: str, line: str) -> bool:
     if re.search(r"DEFINE_\w+\s*\(\s*" + re.escape(name) + r"\s*\)", line):
         return True
     cleaned = ATTR_RE.sub("", line).strip()
+    if cleaned.startswith("static "):
+        return False          # definisi static tidak memenuhi extern (link error)
     return bool(re.match(r"[\w \t\*]*\b" + re.escape(name) + r"\s*(?:\(|=|;)",
                          cleaned))
 

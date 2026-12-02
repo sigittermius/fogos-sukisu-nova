@@ -23,7 +23,15 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 
 [ -f "$PATCH" ]  || die "patch tidak ada: $PATCH"
 [ -f "$COMPAT" ] || die "compat tidak ada: $COMPAT"
-[ -d "$KSU_DIR/kernel" ] || die "source Nova tidak ada di $KSU_DIR/kernel"
+# Layout Nova bisa dua rupa: isi kernel/ langsung di KSU_DIR (seperti
+# integrasi repo ini: cp -a nova-src/kernel drivers/kernelsu), atau di
+# KSU_DIR/kernel. Deteksi supaya skrip tidak bergantung pada salah satu.
+if [ -d "$KSU_DIR/kernel" ] && [ -f "$KSU_DIR/kernel/Kbuild" ]; then
+  KSU_ROOT="$KSU_DIR/kernel"
+else
+  KSU_ROOT="$KSU_DIR"
+fi
+[ -f "$KSU_ROOT/Kbuild" ] || die "Kbuild Nova tidak ada di $KSU_ROOT (KSU_DIR=$KSU_DIR)"
 
 echo "== 1/5 patch kernel (harus bersih, tanpa fuzz) =="
 cd "$KERNEL_DIR"
@@ -36,22 +44,22 @@ grep -q 'obj-$(CONFIG_KSU_SUSFS) += susfs.o' fs/Makefile \
   || die "fs/Makefile tidak memuat susfs.o"
 
 echo "== 2/5 pasang compat layer =="
-cp "$COMPAT" "$KSU_DIR/kernel/extension/susfs_nova_compat.c"
-if ! grep -q 'susfs_nova_compat.o' "$KSU_DIR/kernel/Kbuild"; then
+cp "$COMPAT" "$KSU_ROOT/extension/susfs_nova_compat.c"
+if ! grep -q 'susfs_nova_compat.o' "$KSU_ROOT/Kbuild"; then
   printf '\n# SUSFS <-> Nova compatibility layer\nkernelsu-objs += extension/susfs_nova_compat.o\n' \
-    >> "$KSU_DIR/kernel/Kbuild"
+    >> "$KSU_ROOT/Kbuild"
 fi
 
 echo "== 3/5 sisipkan Kconfig SUSFS =="
-if ! grep -q '^config KSU_SUSFS$' "$KSU_DIR/kernel/Kconfig"; then
-  printf '\n' >> "$KSU_DIR/kernel/Kconfig"
-  cat "$KCONFIG" >> "$KSU_DIR/kernel/Kconfig"
+if ! grep -q '^config KSU_SUSFS$' "$KSU_ROOT/Kconfig"; then
+  printf '\n' >> "$KSU_ROOT/Kconfig"
+  cat "$KCONFIG" >> "$KSU_ROOT/Kconfig"
 fi
 
 echo "== 4/5 buka akses ksu_selinux_hide_{enabled,running} =="
 # Patch kernel mendeklarasikan keduanya sebagai extern (dipakai
 # security/selinux/hooks.c, selinuxfs.c); Nova menyimpannya static.
-SH="$KSU_DIR/kernel/feature/selinux_hide.c"
+SH="$KSU_ROOT/feature/selinux_hide.c"
 [ -f "$SH" ] || die "tidak ada $SH"
 sed -i 's/^static bool ksu_selinux_hide_enabled/__maybe_unused bool ksu_selinux_hide_enabled/; s/^static bool ksu_selinux_hide_running/__maybe_unused bool ksu_selinux_hide_running/' "$SH"
 grep -q '^__maybe_unused bool ksu_selinux_hide_running' "$SH" \
@@ -60,13 +68,13 @@ grep -q '^__maybe_unused bool ksu_selinux_hide_running' "$SH" \
 echo "== 5/5 gate simbol (gagal cepat sebelum compile 45 menit) =="
 missing=0
 for s in fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h \
-         "$KSU_DIR/kernel/extension/susfs_nova_compat.c"; do
+         "$KSU_ROOT/extension/susfs_nova_compat.c"; do
   [ -f "$KERNEL_DIR/$s" ] || [ -f "$s" ] || { echo "   HILANG: $s"; missing=1; }
 done
 for s in susfs_is_current_ksu_domain susfs_ksu_sid ksu_handle_sys_reboot \
          susfs_nova_su_compat_key susfs_nova_handle_setresuid \
          fake_status_initialize_key; do
-  grep -q "\b$s\b" "$KSU_DIR/kernel/extension/susfs_nova_compat.c" \
+  grep -q "\b$s\b" "$KSU_ROOT/extension/susfs_nova_compat.c" \
     || { echo "   compat tidak mendefinisikan $s"; missing=1; }
 done
 [ "$missing" -eq 0 ] || die "gate simbol gagal"

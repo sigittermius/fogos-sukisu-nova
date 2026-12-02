@@ -315,9 +315,9 @@ jobs:
             --patch "$GITHUB_WORKSPACE/susfs/susfs-6.1-fogos.patch"
           grep -q 'obj-$(CONFIG_KSU_SUSFS) += susfs.o' "$K/fs/Makefile" \
             || { echo "::error::fs/Makefile not wired to susfs.o"; exit 1; }
-          grep -q '^config KSU_SUSFS$' "$K/drivers/kernelsu/kernel/Kconfig" \
+          grep -q '^config KSU_SUSFS$' "$K/drivers/kernelsu/Kconfig" \
             || { echo "::error::KSU_SUSFS Kconfig block missing"; exit 1; }
-          grep -q 'susfs_nova_compat.o' "$K/drivers/kernelsu/kernel/Kbuild" \
+          grep -q 'susfs_nova_compat.o' "$K/drivers/kernelsu/Kbuild" \
             || { echo "::error::compat object not in Nova Kbuild"; exit 1; }
           echo "ok: SUSFS integrated (safe subset)"
 

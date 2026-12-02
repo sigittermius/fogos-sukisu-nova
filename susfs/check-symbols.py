@@ -104,7 +104,10 @@ def main():
     args = ap.parse_args()
 
     kroot, sroot = Path(args.kernel), Path(args.ksu)
-    compat = sroot / "kernel/extension/susfs_nova_compat.c"
+    # Nova bisa terpasang sebagai KSU_DIR/kernel atau langsung di KSU_DIR.
+    if (sroot / "kernel" / "Kbuild").is_file():
+        sroot = sroot / "kernel"
+    compat = sroot / "extension/susfs_nova_compat.c"
 
     kfiles = list(sources(kroot))
     sfiles = list(sources(sroot))

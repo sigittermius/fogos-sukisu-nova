@@ -3,6 +3,24 @@ name: Build fogos kernel with SukiSU-Nova (root only, no SUSFS)
 # Parallel workflow. The existing build-bakasu.yml is NOT modified.
 # Variant: SukiSU-Nova v3.0.0, CONFIG_KSU + CONFIG_KSU_MANUAL_SU,
 # CONFIG_KPM off, no SUSFS patch, no BakaSU manual-hook script.
+#
+# FLASHING - read README-SUKISU-NOVA.md section "Cara flash yang benar":
+#   `fastboot flash boot_a boot-sukisu-nova.img` ALWAYS fails on this device
+#   with "(bootloader) Preflash validation failed". MBM-3.0 validates boot
+#   images before writing and rejects every non-OEM image - even the image
+#   that is currently running - so patching the vbmeta boot hash descriptor
+#   does not help either (all verified on XT2363-9 / fogos).
+#   Correct sequence:
+#     1) fastboot boot boot-sukisu-nova.img      # RAM test, writes nothing
+#     2) adb shell dd if=/data/local/tmp/nova.img \
+#          of=/dev/block/by-name/boot_a bs=4096 conv=fsync   # from root shell
+#     3) read back sha256, only then adb reboot
+#   The artifact is a boot Image only - it is NOT a recovery/fastboot flashable
+#   package, do not expect `fastboot flash` to accept it.
+#   Rollback: dd the boot_a backup back, or `fastboot flash boot_a boot.img`
+#   with the OEM image from the ColorOS ROM (OEM images do pass preflash).
+#   Do NOT `fastboot set_active b`: boot_b on this unit holds a 5.4.302 kernel
+#   from a different device.
 
 on:
   workflow_dispatch:

@@ -10,7 +10,8 @@ Workflow lama `build-bakasu.yml` **tidak diubah** dan tetap bisa dipakai.
 - Config: `CONFIG_KSU=y`, `CONFIG_KSU_MANUAL_SU=y`
 - `CONFIG_KPM` **off**, tanpa SUSFS, tanpa `CONFIG_KSU_MANUAL_HOOK`
 - Hook memakai kprobes/LSM bawaan Nova (`CONFIG_KPROBES`, `CONFIG_EXT4_FS`)
-- Output: `boot-sukisu-nova.img` (artifact `fogos-sukisu-nova`)
+- Output: `boot-sukisu-nova.img` (artifact `fogos-sukisu-nova`), kernel
+  di-pad otomatis ke ukuran kernel OEM → **bisa di-flash lewat fastboot**
 
 ## Kenapa tidak sekadar ganti ref di workflow lama
 
@@ -33,12 +34,28 @@ collector error, ccache, dan ramdisk stock byte-per-byte lewat `repack_boot.py`.
   config chain, tidak ada sisa `CONFIG_KSU_MANUAL_HOOK`/`CONFIG_KSU_SUSFS`,
   fragmen config ditulis terakhir.
 - **Gerbang 2** (setelah compile): error di `build.log` dikumpulkan semua,
-  `.config` final diverifikasi, `kernelsu.o` harus ada, vermagic dicek.
+  `.config` final diverifikasi, `drivers/kernelsu/built-in.a` tidak kosong dan
+  simbol `kernelsu_init` ada di `vmlinux`, vermagic dicek.
 
-## Cara flash yang benar (WAJIB dibaca — fogos / MBM-3.0)
+## Cara flash (WAJIB dibaca — fogos / MBM-3.0)
 
-`fastboot flash boot_a boot-sukisu-nova.img` **selalu gagal** di device ini
-(Moto G45 5G / XT2363-9 / `fogos`, ColorOS 17):
+### Ringkas
+
+Image build ini **bisa di-flash normal lewat fastboot**. Tidak perlu trik apa
+pun, asalkan satu syarat terpenuhi:
+
+> **ukuran kernel di dalam image harus ≥ ukuran kernel OEM** —
+> `34.777.600` byte pada `boot.img` ROM fogos.
+
+Workflow sudah mem-pad kernel otomatis kalau hasil build lebih kecil, jadi:
+
+```sh
+fastboot flash boot boot-sukisu-nova.img     # "boot" = boot_a (slot aktif)
+fastboot reboot
+```
+
+Kalau image dibuat **tanpa padding** (kernel build kita 34.580.992 byte),
+MBM-3.0 menolak di tahap tulis:
 
 ```
 Sending 'boot_a' (98304 KB)  OKAY
@@ -46,45 +63,62 @@ Writing 'boot_a'             (bootloader) Preflash validation failed
 FAILED (remote: '')
 ```
 
-Itu bukan tanda image-nya rusak dan bukan salah workflow ini. Bootloader
-Motorola **MBM-3.0** memvalidasi image boot sebelum menulis dan menolak setiap
-image non-OEM — termasuk **image yang sedang berjalan**. Hasil uji langsung di
-device:
+### Kenapa: hasil uji sistematis di XT2363-9 (fogos, ColorOS 17)
 
 | Uji | Hasil |
 |---|---|
-| `fastboot flash boot_a` image Nova | `Preflash validation failed` |
-| `fastboot flash boot_a` image yang **sedang berjalan** (byte identik) | `Preflash validation failed` |
-| `vbmeta_a` di-patch agar hash descriptor `boot` = image Nova, lalu flash `boot_a` | tetap `Preflash validation failed` |
-| `fastboot boot` image Nova (RAM, tanpa tulis) | **OK**, kernel Nova jalan |
-| `dd` image Nova ke `/dev/block/by-name/boot_a` dari root | **OK**, boot normal |
+| kernel 34.580.992 (build kita, tanpa padding) | ❌ `Preflash validation failed` |
+| kernel di-pad 34.777.600 (= kernel OEM) | ✅ OK, boot normal |
+| kernel di-pad 35.210.080 (= kernel `boot-folkpatch.img`) | ✅ OK, boot normal |
+| `boot-folkpatch.img` bawaan ROM (kernel 35.210.080) | ✅ OK |
+| image OEM `boot.img` dari ROM (kernel 34.777.600) | ✅ OK |
+| `fastboot flash boot` vs `flash boot_a` / `flash boot_b` | sama saja; `boot` dipetakan ke slot aktif |
+| `fastboot boot` (RAM, tanpa tulis) | ✅ selalu OK |
 
-Catatan: `vbmeta_a` device ini sudah `flags=3` (dm-verity & AVB verification
-disabled) dan descriptor `HASH boot`-nya cocok dengan `boot.img` ROM, jadi teori
-"cukup patch vbmeta" tidak menyelesaikan masalah di MBM-3.0 Qualcomm ini.
+Yang **bukan** penyebabnya (semua sudah diuji):
 
-### Langkah 1 — uji dulu tanpa menulis apa pun
+- **Bukan slot**: di `boot_b` (slot mati) image ROM lolos, image kita tanpa
+  padding tetap ditolak.
+- **Bukan container image**: header v4, ramdisk, posisi vbmeta, dan footer AVB
+  byte-identik antara image yang lolos dan yang ditolak — repack silang
+  (container A + kernel B) menghasilkan file yang **sama persis** dengan
+  image asal kernel B, hanya payload kernel yang berbeda.
+- **Bukan AVB/verifikasi**: `vbmeta_a` device sudah `flags=3` (dm-verity &
+  verification disabled), dan mem-patch hash descriptor `boot` di `vbmeta_a`
+  agar cocok dengan image kita **tidak** menolong.
+
+Kesimpulan: MBM-3.0 membandingkan ukuran kernel image dengan kernel OEM
+sebelum menulis; image yang kernelnya lebih kecil dianggap tidak sah.
+
+### Padding otomatis (step "Repack boot.img with the new kernel")
+
+Step repack membaca `kernel_size` dari `boot.img` stock, lalu mem-pad
+`prebuilt/FOGOS/6.1/Image` dengan byte nol kalau hasil build lebih kecil.
+Padding nol di belakang kernel tidak memengaruhi boot — sudah diuji di device:
+kernel Nova versi padded boot normal, 307 modul vendor termuat, Wi-Fi hidup.
+
+### Langkah untuk pengguna / untuk dibagikan
 
 ```sh
-adb devices                 # harus "device"; USB debugging + izinkan di HP
 adb reboot bootloader
-fastboot boot boot-sukisu-nova.img
+fastboot devices
+fastboot flash boot boot-sukisu-nova.img
+fastboot reboot
 ```
 
-`fastboot boot` hanya mengirim image ke RAM: kalau kernel bermasalah, cukup
-reboot dan flash tidak tersentuh sama sekali. Setelah device hidup, verifikasi:
+Uji dulu tanpa menulis (opsional tapi disarankan):
 
 ```sh
-adb shell cat /proc/version                    # harus memuat tanggal build image ini
+fastboot boot boot-sukisu-nova.img
+adb shell cat /proc/version                    # tanggal build image ini
 adb shell id                                   # uid=0(root), context u:r:ksu:s0
 adb shell dmesg | grep -i "KernelSU: welcome"  # "package name com.sukisu.nova"
 ```
 
-Boot dari RAM **langsung memberi root** (allowlist shell tersimpan di
-`/data/adb/ksu`), jadi langkah `dd` di bawah tetap bisa dilakukan walaupun
-`boot_a` masih berisi image stock yang belum di-root.
+### Cadangan: menulis tanpa fastboot (kalau validasi tetap menolak)
 
-### Langkah 2 — tulis permanen ke `boot_a` lewat root (bukan fastboot)
+Butuh root (boot dari RAM sudah memberi root). Ini juga cara yang dipakai
+sebelum aturan padding ditemukan:
 
 ```sh
 adb push boot-sukisu-nova.img /data/local/tmp/nova.img
@@ -97,7 +131,7 @@ adb reboot
 
 Kalau readback SHA berbeda, **jangan reboot** — ulangi `dd` dulu.
 
-### Langkah 3 — manager yang benar
+### Manager yang benar
 
 Kernel ini hanya mengenali package **`com.sukisu.nova`** (tidak ada
 `CONFIG_KSU_MULTI_MANAGER_SUPPORT`). Pasang
@@ -114,7 +148,16 @@ adb shell dd if=/dev/block/by-name/boot_a of=/data/local/tmp/boot_a-backup.img
 adb pull /data/local/tmp/boot_a-backup.img
 ```
 
-Kembalikan (butuh root; kalau device tidak bisa boot lihat bagian bawah):
+**Lewat fastboot** (butuh image yang kernelnya ≥ ukuran kernel OEM):
+
+```sh
+fastboot flash boot boot-bakasu-fastboot.img   # kernel BakaSU/ReSukiSU, sudah di-pad
+fastboot reboot
+```
+
+atau image OEM dari ROM (`boot.img`, kernel 34.777.600 → lolos validasi).
+
+**Lewat root/dd** (selalu bisa, termasuk untuk image tanpa padding):
 
 ```sh
 adb push boot_a-backup.img /data/local/tmp/rb.img
@@ -125,12 +168,11 @@ adb reboot
 
 Kalau device tidak bisa boot dan `adb` tidak tersedia:
 
-1. Masuk bootloader (Volume Down + Power), lalu flash balik image **OEM** dari
-   ROM: `fastboot flash boot_a boot.img` — image resmi ROM lolos preflash
-   validation, image custom tidak.
-2. Atau jalankan flasher ROM ColorOS (`flash_windows.bat`, pilih boot stock).
-3. **Jangan** `fastboot set_active b`: pada device ini `boot_b` berisi kernel
-   5.4.302 milik device lain, bukan cadangan yang sah.
+1. Masuk bootloader (Volume Down + Power), lalu `fastboot flash boot boot.img`
+   (image OEM dari ROM ColorOS) atau jalankan `flash_windows.bat` dan pilih
+   boot stock.
+2. **Jangan** `fastboot set_active b`: pada unit ini `boot_b` pernah berisi
+   kernel 5.4.302 milik device lain, bukan cadangan yang sah.
 
 ## Input workflow
 

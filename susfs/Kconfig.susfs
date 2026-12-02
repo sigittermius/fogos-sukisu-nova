@@ -1,0 +1,57 @@
+config KSU_SUSFS
+	bool "SUSFS Inline Hook (kernel-side patch, subset aman)"
+	depends on KSU && THREAD_INFO_IN_TASK && 64BIT
+	help
+	  Patch kernel dengan SUSFS (susfs4ksu, GKI android14-6.1) lewat
+	  susfs/susfs-6.1-fogos.patch. Simbol yang tidak ada di SukiSU-Nova
+	  disediakan oleh susfs/susfs_nova_compat.c.
+
+	  Build pertama memakai subset aman: SUS_PATH, SUS_MOUNT, SUS_KSTAT,
+	  SPOOF_UNAME, HIDE_KSU_SUSFS_SYMBOLS. Opsi lain (SUS_MAP,
+	  OPEN_REDIRECT, SPOOF_CMDLINE_OR_BOOTCONFIG, PRIORITY_UID_FILTER)
+	  sengaja tidak diaktifkan karena menyentuh mm/memory.c dan
+	  task_mmu.c yang paling rawan.
+
+menu "KernelSU - SUSFS (subset aman)"
+	depends on KSU_SUSFS
+
+config KSU_SUSFS_SUS_PATH
+	bool "Enable to hide suspicious path"
+	default y
+	help
+	  Sembunyikan path yang ditentukan user (dan sub-path-nya) dari
+	  berbagai syscall. Efektif untuk proses app uid >= 10000.
+
+config KSU_SUSFS_SUS_MOUNT
+	bool "Enable to hide suspicious mounts"
+	default y
+	help
+	  Beri fake mnt_id/mnt_group_id untuk mount milik proses ksu sampai
+	  /sdcard terdekripsi, dan sembunyikan sus-mount dari
+	  /proc/self/[mounts|mountinfo|mountstat] untuk proses non-su.
+
+config KSU_SUSFS_SUS_KSTAT
+	bool "Enable to spoof suspicious kstat"
+	default y
+	help
+	  Spoof kstat file/directory yang ditentukan user.
+
+config KSU_SUSFS_SPOOF_UNAME
+	bool "Enable to spoof uname"
+	default y
+	help
+	  Spoof string yang dikembalikan uname(2).
+
+config KSU_SUSFS_ENABLE_LOG
+	bool "Enable logging susfs log to kernel"
+	default y
+	help
+	  Log SUSFS ke kernel log. Matikan untuk benar-benar senyap.
+
+config KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+	bool "Enable to automatically hide ksu and susfs symbols from /proc/kallsyms"
+	default y
+	help
+	  Sembunyikan simbol ksu/susfs dari /proc/kallsyms.
+
+endmenu

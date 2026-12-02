@@ -1,8 +1,12 @@
-name: Build fogos kernel with SukiSU-Nova (root only, no SUSFS)
+name: Build fogos kernel with SukiSU-Nova (root only, optional SUSFS)
 
 # Parallel workflow. The existing build-bakasu.yml is NOT modified.
 # Variant: SukiSU-Nova v3.0.0, CONFIG_KSU + CONFIG_KSU_MANUAL_SU,
-# CONFIG_KPM off, no SUSFS patch, no BakaSU manual-hook script.
+# CONFIG_KPM off, no BakaSU manual-hook script.
+# SUSFS is opt-in via the enable_susfs input, safe subset only:
+# SUS_PATH, SUS_MOUNT, SUS_KSTAT, SPOOF_UNAME, HIDE_KSU_SUSFS_SYMBOLS.
+# Kernel patch + Nova compat layer are vendored in susfs/ (see
+# susfs/README.md); nothing is downloaded at build time.
 #
 # FLASHING - read README-SUKISU-NOVA.md section "Cara flash":
 #   MBM-3.0 "Preflash validation failed" only fires when the kernel inside the
@@ -31,6 +35,10 @@ on:
         description: "Expected commit SHA of nova_ref (fail fast on mismatch)"
         required: false
         default: "c60f21b9e00e35e898f8d21e0612465b76b9beec"
+      enable_susfs:
+        description: "Integrate SUSFS (safe subset) - yes/no"
+        required: false
+        default: "no"
 
 env:
   NOVA_API: https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova
@@ -288,11 +296,38 @@ jobs:
           echo "ok: drivers/kernelsu integrated"
           git -C "$K" status --porcelain | head -20
 
+      # ------------------------------------------------------- SUSFS (opt-in)
+      # Kernel patch + Nova compat layer are vendored in susfs/.
+      # apply-susfs.sh applies the patch with -F0 (must be clean), installs
+      # the compat source, inserts the Kconfig block, un-statics
+      # ksu_selinux_hide_{enabled,running} and runs the symbol gate.
+      - name: Integrate SUSFS (safe subset)
+        if: inputs.enable_susfs == 'yes'
+        working-directory: kernel_ws
+        run: |
+          set -euo pipefail
+          K="$PWD/development/kernel"
+          KERNEL_DIR="$K" KSU_DIR="$K/drivers/kernelsu" \
+            bash "$GITHUB_WORKSPACE/susfs/apply-susfs.sh"
+          python3 "$GITHUB_WORKSPACE/susfs/check-symbols.py" \
+            --kernel "$K" \
+            --ksu "$K/drivers/kernelsu" \
+            --patch "$GITHUB_WORKSPACE/susfs/susfs-6.1-fogos.patch"
+          grep -q 'obj-$(CONFIG_KSU_SUSFS) += susfs.o' "$K/fs/Makefile" \
+            || { echo "::error::fs/Makefile not wired to susfs.o"; exit 1; }
+          grep -q '^config KSU_SUSFS$' "$K/drivers/kernelsu/kernel/Kconfig" \
+            || { echo "::error::KSU_SUSFS Kconfig block missing"; exit 1; }
+          grep -q 'susfs_nova_compat.o' "$K/drivers/kernelsu/kernel/Kbuild" \
+            || { echo "::error::compat object not in Nova Kbuild"; exit 1; }
+          echo "ok: SUSFS integrated (safe subset)"
+
       # --------------------------------------------- gate 1: config (seconds)
       # Everything here is text processing. A stale BakaSU/SUSFS option or a
       # missing prerequisite must fail before the compile, not after an hour.
-      - name: Write root-only config fragment (no SUSFS, no manual-hook script)
+      - name: Write root-only config fragment (SUSFS optional, no manual-hook)
         working-directory: kernel_ws
+        env:
+          ENABLE_SUSFS: ${{ inputs.enable_susfs }}
         run: |
           set -euo pipefail
           K=development/kernel
@@ -324,7 +359,23 @@ jobs:
             echo "CONFIG_KSU=y"
             echo "CONFIG_KSU_MANUAL_SU=y"
             echo "# CONFIG_KPM is not set"
-            echo "# CONFIG_KSU_SUSFS is not set"
+            if [ "$ENABLE_SUSFS" = "yes" ]; then
+              echo ""
+              echo "# SUSFS - safe subset (susfs/susfs-6.1-fogos.patch)"
+              echo "CONFIG_KSU_SUSFS=y"
+              echo "CONFIG_KSU_SUSFS_SUS_PATH=y"
+              echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y"
+              echo "CONFIG_KSU_SUSFS_SUS_KSTAT=y"
+              echo "CONFIG_KSU_SUSFS_SPOOF_UNAME=y"
+              echo "CONFIG_KSU_SUSFS_ENABLE_LOG=y"
+              echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y"
+              echo "# CONFIG_KSU_SUSFS_SUS_MAP is not set"
+              echo "# CONFIG_KSU_SUSFS_OPEN_REDIRECT is not set"
+              echo "# CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG is not set"
+              echo "# CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER is not set"
+            else
+              echo "# CONFIG_KSU_SUSFS is not set"
+            fi
             echo ""
             echo "# CONFIG_WERROR is not set"
             echo "# CONFIG_MODULE_SIG_PROTECT is not set"
@@ -418,6 +469,8 @@ jobs:
 
       - name: Assert root-only KSU config made it into final .config
         working-directory: kernel_ws
+        env:
+          ENABLE_SUSFS: ${{ inputs.enable_susfs }}
         run: |
           set -euo pipefail
           CFG=$(ls out/kernel/.config 2>/dev/null || ls out/.config 2>/dev/null || find out -maxdepth 3 -name .config 2>/dev/null | head -1 || true)
@@ -436,10 +489,34 @@ jobs:
           if grep -q '^CONFIG_KPM=y' "$CFG"; then
             echo "::error::CONFIG_KPM=y - root-only build must have KPM off"; exit 1;
           fi
-          if grep -qE '^CONFIG_(KSU_MANUAL_HOOK|KSU_SUSFS)=y' "$CFG"; then
-            echo "::error::BakaSU/SUSFS option leaked into root-only config"; exit 1;
+          if grep -q '^CONFIG_KSU_MANUAL_HOOK=y' "$CFG"; then
+            echo "::error::BakaSU manual-hook leaked into Nova config"; exit 1
           fi
-          echo "OK: KSU + manual su on, KPM/SUSFS/manual-hook off"
+          if [ "$ENABLE_SUSFS" = "yes" ]; then
+            for sym in KSU_SUSFS KSU_SUSFS_SUS_PATH KSU_SUSFS_SUS_MOUNT \
+                       KSU_SUSFS_SUS_KSTAT KSU_SUSFS_SPOOF_UNAME \
+                       KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS; do
+              grep -q "^CONFIG_${sym}=y" "$CFG" \
+                || { echo "::error::CONFIG_${sym}=y absent - SUSFS not compiled in"; exit 1; }
+            done
+            SUSFS_O=$(find out -path '*/fs/susfs.o' -print -quit 2>/dev/null || true)
+            test -n "$SUSFS_O" \
+              || { echo "::error::fs/susfs.o missing - kernel patch not applied"; exit 1; }
+            echo "ok: $SUSFS_O"
+            nm out/kernel/vmlinux 2>/dev/null | grep -qE ' [tTdD] susfs_init$' \
+              || { echo "::error::susfs_init absent from vmlinux"; exit 1; }
+            if nm out/kernel/vmlinux 2>/dev/null | grep -qE '^ +U ksu_'; then
+              echo "::error::undefined ksu_* symbols in vmlinux (compat layer incomplete)"
+              nm out/kernel/vmlinux 2>/dev/null | grep -E '^ +U ksu_' | head -20
+              exit 1
+            fi
+            echo "OK: SUSFS config + objects linked, no undefined ksu_* symbols"
+          else
+            if grep -q '^CONFIG_KSU_SUSFS=y' "$CFG"; then
+              echo "::error::CONFIG_KSU_SUSFS=y leaked into root-only build"; exit 1
+            fi
+            echo "OK: KSU + manual su on, KPM/SUSFS/manual-hook off"
+          fi
 
           if grep -q '^CONFIG_MODULE_SIG_PROTECT=y' "$CFG"; then
             echo "::error::MODULE_SIG_PROTECT=y - vendor modules fail with EPERM"; exit 1;
@@ -487,6 +564,8 @@ jobs:
           fi
 
       - name: Repack boot.img with the new kernel
+        env:
+          ENABLE_SUSFS: ${{ inputs.enable_susfs }}
         run: |
           set -euo pipefail
           test -f boot.img || { echo "::error::stock boot.img missing"; exit 1; }
@@ -510,7 +589,12 @@ jobs:
             --kernel "$IMG" \
             --out boot-sukisu-nova.img
           sha256sum boot-sukisu-nova.img
-          ls -la boot-sukisu-nova.img
+          if [ "$ENABLE_SUSFS" = "yes" ]; then
+            mv boot-sukisu-nova.img boot-sukisu-nova-susfs.img
+            echo "--- SUSFS variant ---"
+            sha256sum boot-sukisu-nova-susfs.img
+          fi
+          ls -la boot-sukisu-nova*.img
 
       - name: Upload build log (always)
         if: always()
@@ -532,5 +616,6 @@ jobs:
           if-no-files-found: error
           path: |
             boot-sukisu-nova.img
+            boot-sukisu-nova-susfs.img
             kernel_ws/prebuilt/FOGOS/6.1/Image
             kernel_ws/build.log

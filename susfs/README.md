@@ -120,16 +120,34 @@ CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
 # CONFIG_KSU_SUSFS_OPEN_REDIRECT is not set
 ```
 
-## Belum dikerjakan (F4 ke atas)
+## F4 — integrasi workflow
 
-1. **F4** — sambungkan `apply-susfs.sh` + fragmen config ke workflow
-   `build-sukisu-nova` sebagai input `enable_susfs`.
-2. **F5** — gate compile di CI: semua `CONFIG_KSU_SUSFS*` masuk `.config`,
-   `fs/susfs.o` ada, `susfs_init` ada di `vmlinux`,
-   `nm vmlinux | grep ' U ksu_'` kosong.
-3. **F6** — uji di device: `ksud susfs status` harus melaporkan versi;
-   aktifkan `sus_path` pada path uji; cek `dmesg | grep -i susfs`.
-4. **F7** — rollback (flash `boot_a-live-backup.img` bila perlu).
+`build-sukisu-nova.yml` sekarang punya input `enable_susfs` (default `no`),
+sehingga build root-only yang sudah terbukti tetap jadi default.
+
+| Bagian | Perilaku saat `enable_susfs=yes` |
+|---|---|
+| Step *Integrate SUSFS (safe subset)* (setelah integrasi Nova, sebelum compile) | jalankan `apply-susfs.sh`, lalu `check-symbols.py`, lalu tiga assert: `fs/Makefile` memuat `susfs.o`, Kconfig Nova punya `config KSU_SUSFS`, Kbuild Nova memuat `susfs_nova_compat.o` |
+| Fragmen config | tulis `CONFIG_KSU_SUSFS=y` + 6 subopsi subset; `SUS_MAP`, `OPEN_REDIRECT`, `SPOOF_CMDLINE_OR_BOOTCONFIG`, `PRIORITY_UID_FILTER` eksplisit `is not set` |
+| Assert config/objek | cek tiap `CONFIG_KSU_SUSFS*` masuk `.config`, `fs/susfs.o` ada, `susfs_init` ada di `vmlinux`, dan **tidak ada** `U ksu_*` (compat lengkap) |
+| Repack | artifact dinamai `boot-sukisu-nova-susfs.img` (varian root-only tetap `boot-sukisu-nova.img`) |
+
+Saat `enable_susfs=no`, semua assert SUSFS dilewati dan workflow kembali
+persis ke perilaku root-only yang sudah teruji.
+
+Verifikasi yang sudah dijalankan: YAML valid (PyYAML), 24 `run:` block lolos
+`bash -n`, dan fragmen config diuji di dua mode (`yes`/`no`) dengan config
+palsu — keduanya menghasilkan isi yang diharapkan, exit 0.
+
+## Belum dikerjakan (F5 ke atas)
+
+1. **F5** — jalankan workflow dengan `enable_susfs=yes`; gate compile sudah
+   terpasang, yang belum ada hanyalah bukti compile sungguhan (clang arm64).
+2. **F6** — uji di device: `fastboot boot boot-sukisu-nova-susfs.img`,
+   `ksud susfs status` harus melaporkan versi; aktifkan `sus_path` pada path
+   uji; cek `dmesg | grep -i susfs`.
+3. **F7** — rollback (flash `boot_a-live-backup.img` bila perlu), lalu flash
+   permanen bila semua lolos.
 
 Catatan jujur: seluruh verifikasi di atas bersifat **statik** (patch apply +
 resolusi simbol). Kode belum pernah dikompilasi — clang/arm64 toolchain kernel

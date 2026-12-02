@@ -49,7 +49,10 @@ jobs:
             kernel/Makefile \
             kernel/core/init.c \
             kernel/hook/syscall_hook_manager.c \
-            kernel/extension/susfs_extension.c
+            kernel/extension/susfs_extension.c \
+            uapi/app_profile.h \
+            uapi/extension.h \
+            uapi/supercall.h
           do
             curl -fsSL --max-time 30 -o /dev/null "$NOVA_RAW/$RESOLVED/$p" \
               || { echo "::error::missing $p at $RESOLVED"; exit 1; }
@@ -221,7 +224,9 @@ jobs:
           git clone --depth 1 --branch "$REF" --filter=blob:none --sparse \
             https://github.com/SukiSU-Nova/SukiSU-Nova.git nova-src
           cd nova-src
-          git sparse-checkout set kernel
+          # kernel/include/uapi is a symlink to ../../uapi (repo root), so the
+          # uapi/ directory must be checked out too or every KSU include fails.
+          git sparse-checkout set kernel uapi
           ACTUAL=$(git rev-parse HEAD)
           if [ -n "$SHA" ] && [ "$ACTUAL" != "$SHA" ]; then
             echo "::error::checked out $ACTUAL, expected $SHA"
@@ -235,9 +240,24 @@ jobs:
           test -f kernel/core/init.c || { echo "::error::core/init.c missing"; exit 1; }
           test -f kernel/hook/syscall_hook_manager.c \
             || { echo "::error::syscall_hook_manager.c missing"; exit 1; }
+          test -f uapi/app_profile.h || { echo "::error::uapi/app_profile.h missing"; exit 1; }
+          test -f uapi/supercall.h || { echo "::error::uapi/supercall.h missing"; exit 1; }
           echo "ok: Nova source layout verified"
 
           cp -a "$GITHUB_WORKSPACE/nova-src/kernel" "$K/drivers/kernelsu"
+
+          # In the Nova repo: kernel/include/uapi -> ../../uapi. Once kernel/
+          # is relocated to drivers/kernelsu that link is dangling, so replace
+          # it with the real headers. This also fixes preinit/runner.elf, whose
+          # runner.c includes uapi/supercall.h.
+          rm -f "$K/drivers/kernelsu/include/uapi"
+          cp -a "$GITHUB_WORKSPACE/nova-src/uapi" "$K/drivers/kernelsu/include/uapi"
+          for h in app_profile.h extension.h feature.h ksu.h selinux.h sulog.h supercall.h; do
+            test -f "$K/drivers/kernelsu/include/uapi/$h" \
+              || { echo "::error::uapi/$h missing after integration"; exit 1; }
+          done
+          echo "ok: uapi headers materialized into drivers/kernelsu/include/uapi"
+
           cd "$K"
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile \
             || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile

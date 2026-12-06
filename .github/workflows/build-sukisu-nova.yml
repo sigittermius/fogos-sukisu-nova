@@ -377,7 +377,7 @@ jobs:
               echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y"
               echo "CONFIG_KSU_SUSFS_SUS_MAP=y"
               echo "CONFIG_KSU_SUSFS_OPEN_REDIRECT=y"
-              echo "# CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG is not set"
+              echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y"
               echo "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y"
             else
               echo "# CONFIG_KSU_SUSFS is not set"
@@ -509,7 +509,8 @@ jobs:
             for sym in KSU_SUSFS KSU_SUSFS_SUS_PATH KSU_SUSFS_SUS_MOUNT \
                        KSU_SUSFS_SUS_KSTAT KSU_SUSFS_SPOOF_UNAME \
                        KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS KSU_SUSFS_SUS_MAP \
-                       KSU_SUSFS_OPEN_REDIRECT KSU_SUSFS_PRIORITY_UID_FILTER; do
+                       KSU_SUSFS_OPEN_REDIRECT KSU_SUSFS_PRIORITY_UID_FILTER \
+                       KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG; do
               grep -q "^CONFIG_${sym}=y" "$CFG" \
                 || { echo "::error::CONFIG_${sym}=y absent - SUSFS not compiled in"; exit 1; }
             done

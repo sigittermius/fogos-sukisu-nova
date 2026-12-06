@@ -7,11 +7,15 @@ Workflow lama `build-bakasu.yml` **tidak diubah** dan tetap bisa dipakai.
 
 - Sumber root: **SukiSU-Nova `v3.0.0`**, commit pin
   `c60f21b9e00e35e898f8d21e0612465b76b9beec`
-- Config: `CONFIG_KSU=y`, `CONFIG_KSU_MANUAL_SU=y`
-- `CONFIG_KPM` **off**, tanpa SUSFS, tanpa `CONFIG_KSU_MANUAL_HOOK`
+- Config: `CONFIG_KSU=y`, `CONFIG_KSU_MANUAL_SU=y`, `CONFIG_KPM=y`
+- **KernelPatch (`kpimg`) di-inject ke `Image`** (`kptools -p -s 123`) supaya
+  KPM benar-benar aktif saat runtime; tanpa itu manager menampilkan KPM
+  "Unsupported" walau `CONFIG_KPM=y`
+- Tanpa SUSFS, tanpa `CONFIG_KSU_MANUAL_HOOK`
 - Hook memakai kprobes/LSM bawaan Nova (`CONFIG_KPROBES`, `CONFIG_EXT4_FS`)
 - Output: `boot-sukisu-nova.img` (artifact `fogos-sukisu-nova`), kernel
-  di-pad otomatis ke ukuran kernel OEM → **bisa di-flash lewat fastboot**
+  di-pad otomatis bila lebih kecil dari kernel OEM (dengan KPM kernel justru
+  sedikit lebih besar — tetap lolos) → **bisa di-flash lewat fastboot**
 
 ## Kenapa tidak sekadar ganti ref di workflow lama
 
@@ -34,8 +38,9 @@ collector error, ccache, dan ramdisk stock byte-per-byte lewat `repack_boot.py`.
   config chain, tidak ada sisa `CONFIG_KSU_MANUAL_HOOK`/`CONFIG_KSU_SUSFS`,
   fragmen config ditulis terakhir.
 - **Gerbang 2** (setelah compile): error di `build.log` dikumpulkan semua,
-  `.config` final diverifikasi, `drivers/kernelsu/built-in.a` tidak kosong dan
-  simbol `kernelsu_init` ada di `vmlinux`, vermagic dicek.
+  `.config` final diverifikasi (`KSU`, `MANUAL_SU`, `KPM`, `KALLSYMS_ALL`),
+  `drivers/kernelsu/built-in.a` tidak kosong, simbol `kernelsu_init` ada di
+  `vmlinux`, lalu `kpimg` di-inject ke `Image` dan vermagic dicek pada image final.
 
 ## Cara flash (WAJIB dibaca — fogos / MBM-3.0)
 
@@ -96,6 +101,11 @@ Step repack membaca `kernel_size` dari `boot.img` stock, lalu mem-pad
 `prebuilt/FOGOS/6.1/Image` dengan byte nol kalau hasil build lebih kecil.
 Padding nol di belakang kernel tidak memengaruhi boot — sudah diuji di device:
 kernel Nova versi padded boot normal, 307 modul vendor termuat, Wi-Fi hidup.
+
+Dengan KernelPatch (KPM), kernel justru tumbuh ~296 KB melewati ukuran OEM.
+MBM-3.0 hanya menolak image yang kernelnya **lebih kecil** dari OEM (34.580.992
+ditolak; 34.777.600 dan 35.210.080 lolos), jadi build dengan KPM tetap bisa
+di-flash normal. Langkah repack gagal keras kalau `kernel_size` di bawah OEM.
 
 ### Langkah untuk pengguna / untuk dibagikan
 

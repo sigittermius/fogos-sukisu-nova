@@ -2,7 +2,7 @@ name: Build fogos kernel with SukiSU-Nova (root only, optional SUSFS)
 
 # Parallel workflow. The existing build-bakasu.yml is NOT modified.
 # Variant: SukiSU-Nova v3.0.0, CONFIG_KSU + CONFIG_KSU_MANUAL_SU,
-# CONFIG_KPM off, no BakaSU manual-hook script.
+# CONFIG_KPM on (KernelPatch injected into the Image), no BakaSU manual-hook script.
 # SUSFS is opt-in via the enable_susfs input, safe subset only:
 # SUS_PATH, SUS_MOUNT, SUS_KSTAT, SPOOF_UNAME, HIDE_KSU_SUSFS_SYMBOLS.
 # Kernel patch + Nova compat layer are vendored in susfs/ (see
@@ -38,7 +38,7 @@ on:
       enable_susfs:
         description: "Integrate SUSFS (safe subset) - yes/no"
         required: false
-        default: "no"
+        default: "yes"
 
 env:
   NOVA_API: https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova
@@ -358,7 +358,7 @@ jobs:
             echo "# SukiSU-Nova: root only"
             echo "CONFIG_KSU=y"
             echo "CONFIG_KSU_MANUAL_SU=y"
-            echo "# CONFIG_KPM is not set"
+            echo "CONFIG_KPM=y"
             if [ "$ENABLE_SUSFS" = "yes" ]; then
               echo ""
               echo "# SUSFS - safe subset (susfs/susfs-6.1-fogos.patch)"
@@ -486,9 +486,10 @@ jobs:
             || { echo "::error::CONFIG_KPROBES=y absent - Nova hook cannot work"; exit 1; }
           grep -q '^CONFIG_EXT4_FS=y' "$CFG" \
             || { echo "::error::CONFIG_EXT4_FS=y absent - Nova Kconfig dependency unmet"; exit 1; }
-          if grep -q '^CONFIG_KPM=y' "$CFG"; then
-            echo "::error::CONFIG_KPM=y - root-only build must have KPM off"; exit 1;
-          fi
+          grep -q '^CONFIG_KPM=y' "$CFG" \
+            || { echo "::error::CONFIG_KPM=y absent - KPM not built in"; exit 1; }
+          grep -q '^CONFIG_KALLSYMS_ALL=y' "$CFG" \
+            || { echo "::error::CONFIG_KALLSYMS_ALL=y absent - KPM depends on it"; exit 1; }
           if grep -q '^CONFIG_KSU_MANUAL_HOOK=y' "$CFG"; then
             echo "::error::BakaSU manual-hook leaked into Nova config"; exit 1
           fi
@@ -515,7 +516,7 @@ jobs:
             if grep -q '^CONFIG_KSU_SUSFS=y' "$CFG"; then
               echo "::error::CONFIG_KSU_SUSFS=y leaked into root-only build"; exit 1
             fi
-            echo "OK: KSU + manual su on, KPM/SUSFS/manual-hook off"
+            echo "OK: KSU + manual su + KPM on, SUSFS/manual-hook off"
           fi
 
           if grep -q '^CONFIG_MODULE_SIG_PROTECT=y' "$CFG"; then
@@ -545,6 +546,31 @@ jobs:
             exit 1
           fi
           echo "OK: kernelsu_init linked into vmlinux (Nova driver built in)"
+
+      # CONFIG_KPM only compiles SukiSU-Nova's KPM glue. The KPM bridge probes
+      # the KernelPatch handler on __arm64_sys_truncate, so kpimg must be
+      # injected into the built Image. Same operation the manager performs:
+      # kptools -p -s 123 -i <kernel> -k <kpimg> -o <out>.
+      - name: Inject KernelPatch into Image (KPM runtime)
+        working-directory: kernel_ws
+        env:
+          KPM_TOOLS_SHA: 4ee085a39e3c95e44c9cac7af040e83bf926e6fa
+        run: |
+          set -euo pipefail
+          BASE="https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/$KPM_TOOLS_SHA/kpm"
+          curl -fsSL -o "$GITHUB_WORKSPACE/kptools-linux" "$BASE/kptools-linux"
+          curl -fsSL -o "$GITHUB_WORKSPACE/kpimg" "$BASE/kpimg"
+          chmod +x "$GITHUB_WORKSPACE/kptools-linux"
+          test -s "$GITHUB_WORKSPACE/kpimg" || { echo "::error::kpimg download failed"; exit 1; }
+
+          IMG=prebuilt/FOGOS/6.1/Image
+          test -s "$IMG" || { echo "::error::no kernel Image"; exit 1; }
+          "$GITHUB_WORKSPACE/kptools-linux" -p -s 123 -i "$IMG" -k "$GITHUB_WORKSPACE/kpimg" -o "$IMG.kpm"
+          test -s "$IMG.kpm" || { echo "::error::kptools produced no output"; exit 1; }
+          mv "$IMG.kpm" "$IMG"
+          echo "--- KernelPatch-injected Image ---"
+          ls -la "$IMG"
+          strings -a "$IMG" | grep -m1 'Linux version' || true
 
       - name: Verify vermagic of produced kernel
         working-directory: kernel_ws
@@ -595,6 +621,14 @@ jobs:
             sha256sum boot-sukisu-nova-susfs.img
           fi
           ls -la boot-sukisu-nova*.img
+
+          # KernelPatch grows the kernel past the OEM size. MBM-3.0 only
+          # rejects images SMALLER than the OEM kernel, so require >=.
+          FINAL=$(ls boot-sukisu-nova*.img | head -1)
+          KSZ=$(python3 -c "import struct;print(struct.unpack('<I',open('$FINAL','rb').read(16)[8:12])[0])")
+          test "$KSZ" -ge "$OEM_KSZ" \
+            || { echo "::error::kernel_size $KSZ below OEM $OEM_KSZ - MBM-3.0 would reject $FINAL"; exit 1; }
+          echo "OK: $FINAL kernel_size $KSZ >= OEM $OEM_KSZ - fastboot-flashable"
 
       - name: Upload build log (always)
         if: always()
